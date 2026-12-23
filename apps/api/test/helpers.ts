@@ -39,6 +39,7 @@ export async function login(app: INestApplication<App>, rol: Rol) {
       auth(request(server).put(url)).send(body),
     patch: (url: string, body?: object) =>
       auth(request(server).patch(url)).send(body),
+    delete: (url: string) => auth(request(server).delete(url)),
   };
 }
 export type Api = Awaited<ReturnType<typeof login>>;

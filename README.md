@@ -120,12 +120,33 @@ Los datos de ejemplo no se escriben a mano: el seed simula 120 días de operaci�
 | ------------------- | --------------------------------------------------------------------- |
 | `npm run dev`       | API y web en modo desarrollo                                          |
 | `npm test`          | Tests unitarios (precios por volumen, costos, fechas, permisos, SKU)  |
-| `npm run test:e2e`  | Tests contra `telar_test`: concurrencia y flujos de punta a punta     |
+| `npm run test:e2e`  | Tests contra `telar_test`: concurrencia, flujos y modo demo           |
 | `npm run lint`      | ESLint en la web y la API                                             |
 | `npm run typecheck` | Revisa los tipos de TypeScript                                        |
 | `npm run db:seed`   | Vuelve a cargar los datos de ejemplo (borra los actuales)             |
 | `npm run db:reset`  | Borra la base local, aplica las migraciones y carga los datos         |
 | `npm run capturas`  | Vuelve a tomar las capturas de `docs/capturas` con Chrome sin ventana |
+
+## Publicación
+
+Todavía no hay demo publicada. El código está listo para publicarla:
+
+**API y base de datos.** Cualquier hosting con Docker y PostgreSQL (por ejemplo, Railway). La imagen se construye desde la raíz con `apps/api/Dockerfile` (en Railway, la variable `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`); al arrancar aplica las migraciones pendientes. Variables del servicio:
+
+| Variable        | Valor                                                                   |
+| --------------- | ----------------------------------------------------------------------- |
+| `DATABASE_URL`  | La de PostgreSQL en el hosting                                          |
+| `JWT_SECRET`    | Una cadena larga y aleatoria (ver `.env.example`)                       |
+| `WEB_URL`       | La dirección de la web                                                  |
+| `DEMO_MODE`     | `true` en la demo pública                                               |
+| `SEED_PASSWORD` | La contraseña de los usuarios de prueba (por defecto `telar-demo-2026`) |
+
+Con `DEMO_MODE=true`:
+
+- Los datos vuelven a los de ejemplo cada día a las 4:00 (hora de Lima), y también al arrancar si nunca se cargaron o son de otro día. Así el primer despliegue arranca con datos y los reportes siempre muestran los últimos 120 días. Mientras se recargan (unos 10 segundos), la API responde 503 con un aviso.
+- Los cinco usuarios y roles de prueba no se pueden cambiar ni borrar: cualquier visita entra como Administración, y sin esto podría dejar a las demás sin acceso. Los usuarios y roles nuevos sí se pueden cambiar.
+
+**Web (Vercel).** Importa el repositorio con `apps/web` como carpeta raíz y define `NEXT_PUBLIC_API_URL` con la dirección de la API.
 
 ## Decisiones técnicas
 

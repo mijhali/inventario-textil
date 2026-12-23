@@ -16,6 +16,7 @@ import {
 } from "@nestjs/common";
 import { z } from "zod";
 import { ActivityService } from "../activity/activity.service.js";
+import { protectDemoRole, protectDemoUser } from "../demo/demo-mode.js";
 import {
   type AuthUser,
   CurrentUser,
@@ -133,6 +134,7 @@ export class AdminService {
       include: { role: true },
     });
     if (!user) throw new NotFoundException("El usuario no existe.");
+    protectDemoUser(user.email);
     if (
       id === actor.id &&
       (input.active === false || (input.roleId && input.roleId !== user.roleId))
@@ -194,6 +196,7 @@ export class AdminService {
   ) {
     if (id) {
       const role = await this.role(id);
+      protectDemoRole(role.name);
       // El rol de sistema siempre conserva Administración: así nunca queda
       // el sistema sin nadie que pueda dar permisos.
       if (role.system && input.permissions.ADMIN !== "EDIT") {
@@ -242,6 +245,7 @@ export class AdminService {
 
   async deleteRole(actor: AuthUser, id: string) {
     const role = await this.role(id);
+    protectDemoRole(role.name);
     if (role.system)
       throw new ConflictException("El rol de sistema no se puede borrar.");
     const users = await this.prisma.user.count({ where: { roleId: id } });
