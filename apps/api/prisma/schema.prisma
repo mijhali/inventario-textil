@@ -1,0 +1,375 @@
+// Telar Índigo: distribuidora mayorista de ropa (marca inventada).
+//
+// Dinero: precios y totales en céntimos de sol (Int). El costo promedio
+// ponderado se guarda con 4 decimales (también en céntimos) para que el
+// redondeo no se acumule compra tras compra.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ---------- Usuarios, roles y permisos ----------
+
+/// Módulos del sistema: cada rol tiene un nivel de acceso por módulo.
+enum Module {
+  PRODUCTS
+  INVENTORY
+  PURCHASES
+  SALES
+  REPORTS
+  ADMIN
+}
+
+/// NONE: no lo ve. VIEW: solo lectura. EDIT: puede crear y cambiar.
+enum AccessLevel {
+  NONE
+  VIEW
+  EDIT
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String           @default("")
+  /// Los roles de sistema (Administración) no se pueden borrar.
+  system      Boolean          @default(false)
+  permissions RolePermission[]
+  users       User[]
+  createdAt   DateTime         @default(now())
+}
+
+model RolePermission {
+  roleId String
+  role   Role        @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  module Module
+  level  AccessLevel
+
+  @@id([roleId, module])
+}
+
+model User {
+  id           String        @id @default(cuid())
+  name         String
+  email        String        @unique
+  passwordHash String
+  roleId       String
+  role         Role          @relation(fields: [roleId], references: [id])
+  active       Boolean       @default(true)
+  createdAt    DateTime      @default(now())
+  activities   ActivityLog[]
+  movements    StockMovement[]
+  purchases    Purchase[]
+  orders       Order[]
+}
+
+/// Registro de actividad: quién hizo qué y cuándo.
+model ActivityLog {
+  id         String   @id @default(cuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  module     Module
+  action     String
+  /// Texto legible: "Recibió la compra C-0012 (48 prendas)".
+  summary    String
+  entityId   String?
+  createdAt  DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+// ---------- Productos ----------
+
+model Category {
+  id       String    @id @default(cuid())
+  name     String    @unique
+  products Product[]
+}
+
+/// Una referencia (modelo de prenda). Sus variantes son las tallas y colores.
+model Product {
+  id          String      @id @default(cuid())
+  /// Código de la referencia, por ejemplo "JN-501".
+  reference   String      @unique
+  name        String
+  description String      @default("")
+  categoryId  String
+  category    Category    @relation(fields: [categoryId], references: [id])
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now())
+  variants    Variant[]
+  priceTiers  PriceTier[]
+}
+
+model Variant {
+  id          String          @id @default(cuid())
+  productId   String
+  product     Product         @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sku         String          @unique
+  size        String
+  color       String
+  /// Orden de la talla en las listas (28, 30, 32… o S, M, L…).
+  sizeOrder   Int             @default(0)
+  /// Existencia mínima (sumando las bodegas): por debajo, aparece en alertas.
+  minStock    Int             @default(0)
+  /// Costo unitario promedio ponderado, en céntimos con 4 decimales.
+  avgCost     Decimal         @default(0) @db.Decimal(14, 4)
+  active      Boolean         @default(true)
+  stocks      Stock[]
+  movements   StockMovement[]
+  purchaseItems PurchaseItem[]
+  orderItems  OrderItem[]
+
+  @@unique([productId, size, color])
+}
+
+// ---------- Inventario ----------
+
+model Warehouse {
+  id        String          @id @default(cuid())
+  code      String          @unique
+  name      String
+  address   String          @default("")
+  stocks    Stock[]
+  movements StockMovement[]
+  purchases Purchase[]
+  orders    Order[]
+}
+
+/// Existencia de una variante en una bodega.
+/// Disponible = onHand - reserved. "reserved" son las prendas comprometidas
+/// en pedidos pendientes. La base de datos impide valores negativos y que lo
+/// comprometido supere lo que hay (ver la migración).
+model Stock {
+  variantId   String
+  variant     Variant   @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  warehouseId String
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id])
+  onHand      Int       @default(0)
+  reserved    Int       @default(0)
+  updatedAt   DateTime  @updatedAt
+
+  @@id([variantId, warehouseId])
+  @@index([warehouseId])
+}
+
+enum MovementType {
+  /// Recepción de una compra.
+  PURCHASE
+  /// Despacho de un pedido.
+  SALE
+  /// Entrada manual (devolución de cliente, muestra que vuelve…).
+  ENTRY
+  /// Salida manual (merma, muestra, uso interno…).
+  EXIT
+  /// Ajuste por conteo físico: la cantidad puede ser positiva o negativa.
+  ADJUSTMENT
+  TRANSFER_OUT
+  TRANSFER_IN
+}
+
+/// Historial de cada movimiento: nunca se edita ni se borra.
+model StockMovement {
+  id           String       @id @default(cuid())
+  type         MovementType
+  variantId    String
+  variant      Variant      @relation(fields: [variantId], references: [id], onDelete: Cascade)
+  warehouseId  String
+  warehouse    Warehouse    @relation(fields: [warehouseId], references: [id])
+  /// Con signo: + entra, - sale.
+  quantity     Int
+  /// Existencia de la variante en esa bodega después del movimiento.
+  balanceAfter Int
+  /// Costo unitario con el que se movió (céntimos, 4 decimales).
+  unitCost     Decimal      @db.Decimal(14, 4)
+  note         String       @default("")
+  /// Une las dos mitades de un traslado.
+  transferId   String?
+  purchaseId   String?
+  purchase     Purchase?    @relation(fields: [purchaseId], references: [id])
+  orderId      String?
+  order        Order?       @relation(fields: [orderId], references: [id])
+  userId       String?
+  user         User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  createdAt    DateTime     @default(now())
+
+  @@index([variantId, createdAt])
+  @@index([warehouseId, createdAt])
+  @@index([createdAt])
+}
+
+// ---------- Compras ----------
+
+model Supplier {
+  id        String     @id @default(cuid())
+  name      String
+  ruc       String     @unique
+  contact   String     @default("")
+  phone     String     @default("")
+  email     String     @default("")
+  city      String     @default("")
+  createdAt DateTime   @default(now())
+  purchases Purchase[]
+}
+
+enum PurchaseStatus {
+  /// Pedida al proveedor, aún no llega.
+  ORDERED
+  /// Recibida en bodega: sumó stock y actualizó el costo promedio.
+  RECEIVED
+  CANCELLED
+}
+
+model Purchase {
+  id          String            @id @default(cuid())
+  number      Int               @unique @default(autoincrement())
+  supplierId  String
+  supplier    Supplier          @relation(fields: [supplierId], references: [id])
+  /// Bodega a la que llega.
+  warehouseId String
+  warehouse   Warehouse         @relation(fields: [warehouseId], references: [id])
+  status      PurchaseStatus    @default(ORDERED)
+  /// Factura o guía del proveedor.
+  invoice     String            @default("")
+  notes       String            @default("")
+  /// Suma de las líneas, sin gastos.
+  subtotal    Int               @default(0)
+  /// Suma de los gastos adicionales (flete, estiba…).
+  expensesTotal Int             @default(0)
+  createdById String?
+  createdBy   User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now())
+  receivedAt  DateTime?
+  items       PurchaseItem[]
+  expenses    PurchaseExpense[]
+  movements   StockMovement[]
+
+  @@index([status, createdAt])
+}
+
+model PurchaseItem {
+  id         String   @id @default(cuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  variantId  String
+  variant    Variant  @relation(fields: [variantId], references: [id])
+  quantity   Int
+  /// Precio de compra por prenda, en céntimos.
+  unitCost   Int
+  /// Costo unitario puesto en bodega: precio + su parte de los gastos.
+  /// Se calcula al recibir.
+  landedCost Decimal? @db.Decimal(14, 4)
+
+  @@unique([purchaseId, variantId])
+}
+
+/// Gasto adicional de una compra: se reparte entre las líneas según su valor.
+model PurchaseExpense {
+  id         String   @id @default(cuid())
+  purchaseId String
+  purchase   Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  concept    String
+  amount     Int
+}
+
+// ---------- Ventas ----------
+
+model PriceList {
+  id          String      @id @default(cuid())
+  name        String      @unique
+  description String      @default("")
+  tiers       PriceTier[]
+  customers   Customer[]
+  orders      Order[]
+}
+
+/// Precio por volumen: desde `minQty` prendas de la misma referencia en el
+/// pedido (sumando tallas y colores), cada prenda cuesta `price`.
+model PriceTier {
+  id          String    @id @default(cuid())
+  priceListId String
+  priceList   PriceList @relation(fields: [priceListId], references: [id], onDelete: Cascade)
+  productId   String
+  product     Product   @relation(fields: [productId], references: [id], onDelete: Cascade)
+  minQty      Int
+  price       Int
+
+  @@unique([priceListId, productId, minQty])
+}
+
+model Customer {
+  id          String    @id @default(cuid())
+  name        String
+  document    String    @unique
+  contact     String    @default("")
+  phone       String    @default("")
+  email       String    @default("")
+  city        String    @default("")
+  priceListId String
+  priceList   PriceList @relation(fields: [priceListId], references: [id])
+  /// Descuento comercial habitual del cliente, en %.
+  discount    Int       @default(0)
+  createdAt   DateTime  @default(now())
+  orders      Order[]
+}
+
+enum OrderStatus {
+  /// Pendiente: las prendas quedan comprometidas en la bodega.
+  PENDING
+  /// Despachado: salieron de la bodega.
+  DISPATCHED
+  CANCELLED
+}
+
+model Order {
+  id           String      @id @default(cuid())
+  number       Int         @unique @default(autoincrement())
+  customerId   String
+  customer     Customer    @relation(fields: [customerId], references: [id])
+  /// Bodega desde la que se despacha.
+  warehouseId  String
+  warehouse    Warehouse   @relation(fields: [warehouseId], references: [id])
+  priceListId  String
+  priceList    PriceList   @relation(fields: [priceListId], references: [id])
+  status       OrderStatus @default(PENDING)
+  /// Suma de las líneas con el precio por volumen.
+  subtotal     Int
+  /// Descuento del pedido, en %.
+  discountPct  Int         @default(0)
+  discount     Int         @default(0)
+  total        Int
+  /// Costo de lo vendido, con el costo promedio al despachar.
+  costTotal    Int?
+  notes        String      @default("")
+  createdById  String?
+  createdBy    User?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt    DateTime    @default(now())
+  dispatchedAt DateTime?
+  cancelledAt  DateTime?
+  items        OrderItem[]
+  movements    StockMovement[]
+
+  @@index([status, createdAt])
+  @@index([customerId])
+}
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  variantId String
+  variant   Variant  @relation(fields: [variantId], references: [id])
+  quantity  Int
+  /// Precio por prenda según la lista y el volumen, antes del descuento.
+  unitPrice Int
+  lineTotal Int
+  /// Costo promedio de la variante al despachar (para el margen).
+  unitCost  Decimal? @db.Decimal(14, 4)
+
+  @@unique([orderId, variantId])
+}
