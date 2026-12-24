@@ -2,6 +2,8 @@
 
 Sistema web para una distribuidora mayorista de jeans y prendas de denim: catálogo con tallas y colores, existencias en dos bodegas, compras con costo promedio, pedidos con precios por volumen, reportes con exportación a Excel y usuarios con permisos por módulo. Telar Índigo es una empresa inventada: los clientes, proveedores, RUC y cifras son **datos de ejemplo**.
 
+**Demo:** [telar-indigo.vercel.app](https://telar-indigo.vercel.app). En la pantalla de entrada hay un botón por rol que entra con un clic. Si nadie la usó en un rato, la primera carga tarda unos segundos mientras la API despierta, y los datos vuelven a los de ejemplo cada día.
+
 Lo que más cuida el sistema es el stock: **dos pedidos al mismo tiempo nunca venden la misma última prenda**, y hay un test automático que lo prueba (ver [Concurrencia](#concurrencia-la-última-prenda)).
 
 ## Capturas
@@ -129,7 +131,7 @@ Los datos de ejemplo no se escriben a mano: el seed simula 120 días de operaci�
 
 ## Publicación
 
-Todavía no hay demo publicada. El código está listo para publicarla:
+La demo corre así: la API y la base en Railway, y la web en Vercel. Para publicar otra copia:
 
 **API y base de datos.** Cualquier hosting con Docker y PostgreSQL (por ejemplo, Railway). La imagen se construye desde la raíz con `apps/api/Dockerfile` (en Railway, la variable `RAILWAY_DOCKERFILE_PATH=apps/api/Dockerfile`); al arrancar aplica las migraciones pendientes. Variables del servicio:
 
@@ -145,6 +147,8 @@ Con `DEMO_MODE=true`:
 
 - Los datos vuelven a los de ejemplo cada día a las 4:00 (hora de Lima), y también al arrancar si nunca se cargaron o son de otro día. Así el primer despliegue arranca con datos y los reportes siempre muestran los últimos 120 días. Mientras se recargan (unos 10 segundos), la API responde 503 con un aviso.
 - Los cinco usuarios y roles de prueba no se pueden cambiar ni borrar: cualquier visita entra como Administración, y sin esto podría dejar a las demás sin acceso. Los usuarios y roles nuevos sí se pueden cambiar.
+
+Para que el servicio no gaste crédito sin visitas, en Railway se activa la suspensión (Serverless): al despertar, si los datos son de otro día, se recargan antes de responder.
 
 **Web (Vercel).** Importa el repositorio con `apps/web` como carpeta raíz y define `NEXT_PUBLIC_API_URL` con la dirección de la API.
 
